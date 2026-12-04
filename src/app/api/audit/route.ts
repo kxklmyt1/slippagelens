@@ -82,14 +82,9 @@ export async function GET(request: NextRequest) {
       limit,
       bypassCache: refresh,
     });
-    const cacheHeader =
-      refresh || audit.warnings.length > 0
-        ? 'no-store'
-        : 'public, s-maxage=60, stale-while-revalidate=120';
-
     return NextResponse.json(audit, {
       status: 200,
-      headers: { 'Cache-Control': cacheHeader },
+      headers: { 'Cache-Control': 'no-store' },
     });
   } catch (err) {
     if (err instanceof ServerConfigError) {

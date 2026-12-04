@@ -2,6 +2,9 @@
 
 Execution-quality audit tool for Solana DEX swaps, built for the CoinGecko x Superteam Long Tail Hackathon (Trading & Financial Markets track).
 
+- **Live app**: https://slippagelens.netlify.app
+- **Repository**: https://github.com/kxklmyt1/slippagelens
+
 Paste any Solana address, connect Phantom or Solflare, or click one of the three live demo wallets. SlippageLens fetches the wallet's recent DEX fills, grades execution quality (A–F), lines each fill up against pre-trade pool candles from CoinGecko, estimates constant-product AMM order splits for thin pools, and checks whether deeper Solana pools exist for the same token.
 
 Market & Onchain Data Powered by [CoinGecko API](https://www.coingecko.com/en/api).
@@ -81,7 +84,7 @@ Endpoints called per audit (`network = solana`):
 Quota and runtime protections (500 RPM Analyst tier + Vercel serverless):
 - Every upstream call has an 8s timeout and up to 2 jittered retries on `429`/`502`/`503`/`504`.
 - Singleflight deduplication merges concurrent requests for the same wallet.
-- Non-refresh `GET /api/audit` responses without warnings set `Cache-Control: public, s-maxage=60, stale-while-revalidate=120` (120s server TTL; degraded responses with partial warnings use `no-store` and a 15s server TTL).
+- API responses use `Cache-Control: no-store` so CDN edge caches never collide across query parameters, backed by a 120s server TTL cache (15s on partial warnings; 300s for pool/token metadata and historical candles).
 - `?refresh=1` enforces a 30s per-wallet cooldown alongside a 30 req/min per-IP limit.
 - Single-pool OHLCV failures degrade locally: affected legs get `INSUFFICIENT_BENCHMARK_DATA` and a visible warning banner instead of breaking the whole audit.
 
