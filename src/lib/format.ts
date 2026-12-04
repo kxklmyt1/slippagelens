@@ -213,3 +213,36 @@ export function swapsToCsv(swaps: AuditedSwap[]): string {
 
   return [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\n');
 }
+
+const SOLANA_MINT_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+export interface JupiterExecutionLinks {
+  swapUrl: string;
+  recurringUrl: string;
+  limitUrl: string;
+}
+
+/**
+ * Builds validated Jupiter frontend deep links for a Solana token pair.
+ * Returns null if either mint is not a valid Base58 Solana address or if both match.
+ */
+export function buildJupiterExecutionLinks(
+  inputMint: string,
+  outputMint: string,
+): JupiterExecutionLinks | null {
+  const inMint = inputMint.trim();
+  const outMint = outputMint.trim();
+  if (
+    !SOLANA_MINT_PATTERN.test(inMint) ||
+    !SOLANA_MINT_PATTERN.test(outMint) ||
+    inMint === outMint
+  ) {
+    return null;
+  }
+  const pair = `${inMint}-${outMint}`;
+  return {
+    swapUrl: `https://jup.ag/swap/${pair}`,
+    recurringUrl: `https://jup.ag/recurring/${pair}`,
+    limitUrl: `https://jup.ag/limit/${pair}`,
+  };
+}

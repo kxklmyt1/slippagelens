@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { SlidersHorizontal } from 'lucide-react';
-import type { AuditedSwap } from '@/lib/types';
+import { ArrowLeftRight, ExternalLink, SlidersHorizontal } from 'lucide-react';
+import type { AuditedSwap, SwapSide } from '@/lib/types';
 import { estimateAmmSplitPlan } from '@/lib/execution-math';
-import { formatBps, formatUsd } from '@/lib/format';
+import { buildJupiterExecutionLinks, formatBps, formatUsd } from '@/lib/format';
 
 interface OrderSplitEstimatorProps {
   swaps: AuditedSwap[];
@@ -16,6 +16,11 @@ interface PoolOption {
   dex: string;
   reserveUsd: number;
   worstSlippageBps: number;
+  baseMint: string;
+  baseSymbol: string;
+  quoteMint: string;
+  quoteSymbol: string;
+  defaultSide: SwapSide;
 }
 
 const TARGET_BPS_OPTIONS = [50, 100, 200] as const;
@@ -34,9 +39,15 @@ export function OrderSplitEstimator({ swaps }: OrderSplitEstimatorProps) {
           dex: s.dex,
           reserveUsd: s.poolReserveUsd,
           worstSlippageBps: bps,
+          baseMint: s.baseToken.address,
+          baseSymbol: s.baseToken.symbol,
+          quoteMint: s.quoteToken.address,
+          quoteSymbol: s.quoteToken.symbol,
+          defaultSide: s.side,
         });
       } else if (bps > existing.worstSlippageBps) {
         existing.worstSlippageBps = bps;
+        existing.defaultSide = s.side;
       }
     }
     // Sort by worst observed slippage descending so the most impacted pool is preselected
@@ -46,11 +57,14 @@ export function OrderSplitEstimator({ swaps }: OrderSplitEstimatorProps) {
   const [selectedPoolAddr, setSelectedPoolAddr] = useState<string>(
     () => poolOptions[0]?.address ?? '',
   );
+  const [directionOverride, setDirectionOverride] = useState<SwapSide | null>(null);
   const [orderSizeInput, setOrderSizeInput] = useState<string>('1000');
   const [targetBps, setTargetBps] = useState<number>(100);
 
   const activePool =
     poolOptions.find((p) => p.address === selectedPoolAddr) ?? poolOptions[0] ?? null;
+
+  const activeSide: SwapSide = directionOverride ?? activePool?.defaultSide ?? 'buy';
 
   const plannedOrderUsd = Number(orderSizeInput);
   const estimate = useMemo(() => {
@@ -59,6 +73,18 @@ export function OrderSplitEstimator({ swaps }: OrderSplitEstimatorProps) {
     }
     return estimateAmmSplitPlan(activePool.reserveUsd, plannedOrderUsd, targetBps);
   }, [activePool, plannedOrderUsd, targetBps]);
+
+  const handoffPair = useMemo(() => {
+    if (!activePool) return null;
+    const isBuy = activeSide === 'buy';
+    const inputMint = isBuy ? activePool.quoteMint : activePool.baseMint;
+    const outputMint = isBuy ? activePool.baseMint : activePool.quoteMint;
+    const inputSymbol = isBuy ? activePool.quoteSymbol : activePool.baseSymbol;
+    const outputSymbol = isBuy ? activePool.baseSymbol : activePool.quoteSymbol;
+    const links = buildJupiterExecutionLinks(inputMint, outputMint);
+    if (!links) return null;
+    return { inputSymbol, outputSymbol, links };
+  }, [activePool, activeSide]);
 
   if (!activePool) return null;
 
@@ -84,7 +110,10 @@ export function OrderSplitEstimator({ swaps }: OrderSplitEstimatorProps) {
           <select
             aria-label="Select audited pool"
             value={activePool.address}
-            onChange={(e) => setSelectedPoolAddr(e.target.value)}
+            onChange={(e) => {
+              setSelectedPoolAddr(e.target.value);
+              setDirectionOverride(null);
+            }}
             className="h-8 rounded-md border border-[#2d3b4e] bg-[#090c10] px-2.5 font-mono text-xs text-[#eef2f6] focus:border-sky-500/70 focus:outline-none"
           >
             {poolOptions.map((p) => (
@@ -189,6 +218,73 @@ export function OrderSplitEstimator({ swaps }: OrderSplitEstimatorProps) {
                 ? 'Pool too thin; consider smaller size'
                 : 'Assumes arb refill between clips'}
             </div>
+          </div>
+        </div>
+      )}
+
+      {estimate && handoffPair && (
+        <div className="mt-3 flex flex-col justify-between gap-2.5 border-t border-[#18202c] pt-3 lg:flex-row lg:items-center">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#94a3b8]">
+            <button
+              type="button"
+              onClick={() =>
+                setDirectionOverride(activeSide === 'buy' ? 'sell' : 'buy')
+              }
+              title="Flip swap direction for Jupiter execution links"
+              className="inline-flex items-center gap-1 rounded border border-[#2d3b4e] bg-[#090c10] px-2 py-0.5 font-mono text-[11px] text-[#eef2f6] transition hover:border-sky-500/50 hover:text-sky-300"
+            >
+              <span>
+                {handoffPair.inputSymbol} → {handoffPair.outputSymbol}
+              </span>
+              <ArrowLeftRight className="h-3 w-3 text-[#64748b]" />
+            </button>
+            <span>
+              {estimate.recommendedClips > 1
+                ? `Split into ${estimate.recommendedClips} × ${formatUsd(estimate.clipSizeUsd)} on Jupiter Recurring (DCA), or compare multi-pool routing.`
+                : `Size fits within ≤${targetBps} bps on this pool; compare live multi-pool routing on Jupiter.`}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <a
+              href={handoffPair.links.recurringUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium transition ${
+                estimate.recommendedClips > 1
+                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                  : 'border-[#2d3b4e] bg-[#0b0f14] text-[#cbd5e1] hover:border-[#475569] hover:text-[#eef2f6]'
+              }`}
+            >
+              <span>
+                {estimate.recommendedClips > 1 ? 'Split via Jupiter DCA' : 'Jupiter DCA'}
+              </span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+
+            <a
+              href={handoffPair.links.limitUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#2d3b4e] bg-[#0b0f14] px-2.5 py-1 font-medium text-[#cbd5e1] transition hover:border-[#475569] hover:text-[#eef2f6]"
+            >
+              <span>Limit Order</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+
+            <a
+              href={handoffPair.links.swapUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium transition ${
+                estimate.recommendedClips === 1
+                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                  : 'border-[#2d3b4e] bg-[#0b0f14] text-[#cbd5e1] hover:border-[#475569] hover:text-[#eef2f6]'
+              }`}
+            >
+              <span>Compare on Jupiter Swap</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildJupiterExecutionLinks,
   escapeCsvCell,
   formatAxisUsd,
   formatBps,
@@ -125,6 +126,26 @@ describe('isValidSolanaAddress', () => {
     expect(isValidSolanaAddress('0x7942262a7a5637e6eb0eec9b91b55ec232141f87')).toBe(false);
     expect(isValidSolanaAddress('not-a-wallet')).toBe(false);
     expect(isValidSolanaAddress('')).toBe(false);
+  });
+});
+
+describe('buildJupiterExecutionLinks', () => {
+  const SOL = 'So11111111111111111111111111111111111111112';
+  const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+  it('builds Swap, Recurring (DCA), and Limit URLs for valid Solana mint pairs', () => {
+    const links = buildJupiterExecutionLinks(SOL, USDC);
+    expect(links).toEqual({
+      swapUrl: `https://jup.ag/swap/${SOL}-${USDC}`,
+      recurringUrl: `https://jup.ag/recurring/${SOL}-${USDC}`,
+      limitUrl: `https://jup.ag/limit/${SOL}-${USDC}`,
+    });
+  });
+
+  it('returns null for identical or invalid mint addresses', () => {
+    expect(buildJupiterExecutionLinks(SOL, SOL)).toBeNull();
+    expect(buildJupiterExecutionLinks('not-a-mint', USDC)).toBeNull();
+    expect(buildJupiterExecutionLinks(SOL, '')).toBeNull();
   });
 });
 
