@@ -1,0 +1,31 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*API*.txt
+
+# Local agent / scratch notes
+AGENTS.md
+CLAUDE.md
+walkthrough.md
+*.plan.md
+
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js & build artifacts
+.next/
+out/
+build/
+dist/
+coverage/
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+next-env.d.ts

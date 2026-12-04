@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  --bg-canvas: #090c10;
+  --bg-surface: #0f141b;
+  --bg-elevated: #141b24;
+  --border-subtle: #1f2937;
+  --border-strong: #2d3b4e;
+  --text-primary: #eef2f6;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-cg: #8dc63f;
+  --accent-loss: #f43f5e;
+  --accent-warn: #f59e0b;
+  --accent-gain: #10b981;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Match Solana Wallet Adapter button and modal to dark terminal theme */
+.wallet-adapter-button {
+  background-color: #141b24 !important;
+  border: 1px solid #2d3b4e !important;
+  color: #eef2f6 !important;
+  height: 38px !important;
+  padding: 0 14px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  border-radius: 8px !important;
+  line-height: 1 !important;
+  transition: border-color 150ms ease, background-color 150ms ease !important;
+}
+
+.wallet-adapter-button:hover:not([disabled]) {
+  background-color: #1b2430 !important;
+  border-color: #475569 !important;
+}
+
+.wallet-adapter-modal-wrapper {
+  background-color: #0f141b !important;
+  border: 1px solid #2d3b4e !important;
+}
