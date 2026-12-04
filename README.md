@@ -3,6 +3,7 @@
 Execution-quality audit tool for Solana DEX swaps, built for the CoinGecko x Superteam Long Tail Hackathon (Trading & Financial Markets track).
 
 - **Live app**: https://slippagelens.netlify.app
+- **Demo video**: https://youtu.be/agFUlk2AjKc
 - **Repository**: https://github.com/kxklmyt1/slippagelens
 
 Paste any Solana address, connect Phantom or Solflare, or click one of the three live demo wallets. SlippageLens fetches the wallet's recent DEX fills, grades execution quality (A–F), lines each fill up against pre-trade pool candles from CoinGecko, estimates constant-product AMM order splits for thin pools, and checks whether deeper Solana pools exist for the same token.
