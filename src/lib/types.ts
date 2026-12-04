@@ -130,6 +130,49 @@ export interface WorstSwapSummary {
   timestampIso: string;
 }
 
+export type ExecutionGradeLetter = 'A' | 'B' | 'C' | 'D' | 'F' | 'N/A';
+
+export interface ExecutionGrade {
+  letter: ExecutionGradeLetter;
+  label: string;
+  insight: string;
+  lowLiquidityLossSharePct: number | null;
+  multiHopLossSharePct: number | null;
+}
+
+export interface AmmSplitEstimate {
+  poolReserveUsd: number;
+  plannedOrderUsd: number;
+  targetMaxImpactBps: number;
+  singleSwapImpactBps: number;
+  singleSwapEstCostUsd: number;
+  maxClipUsd: number;
+  recommendedClips: number;
+  clipSizeUsd: number;
+  perClipImpactBps: number;
+  estimatedSavedBps: number;
+  tooThinWarning: boolean;
+}
+
+export interface AlternativePoolInfo {
+  address: string;
+  name: string;
+  dex: string;
+  reserveInUsd: number;
+  volume24hUsd: number;
+}
+
+export interface CrossPoolComparison {
+  tokenAddress: string;
+  currentPoolAddress: string | null;
+  currentReserveUsd: number | null;
+  verdict: 'deeper_pool_available' | 'already_deepest' | 'no_alternatives';
+  bestAlternative: AlternativePoolInfo | null;
+  depthMultiple: number | null;
+  pools: AlternativePoolInfo[];
+  summary: string;
+}
+
 export interface AuditSummary {
   totalSwapsAudited: number;
   uniqueTransactions: number;
@@ -157,6 +200,7 @@ export interface AuditSummary {
   lowLiquidityFillCount: number;
   secondLevelBenchmarkCount: number;
   minuteLevelBenchmarkCount: number;
+  executionGrade: ExecutionGrade;
 }
 
 export interface AuditMethodology {

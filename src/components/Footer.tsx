@@ -19,11 +19,11 @@ export function Footer({ disclaimer }: FooterProps) {
             className="inline-flex items-center gap-1.5 rounded-md border border-[#8dc63f]/40 bg-[#8dc63f]/10 px-2.5 py-1 font-medium text-[#b5e46c] transition hover:border-[#8dc63f]/70 hover:bg-[#8dc63f]/15"
           >
             <span className="h-2 w-2 rounded-full bg-[#8dc63f]" />
-            Data by CoinGecko API
+            Market &amp; Onchain Data Powered by CoinGecko API
             <ExternalLink className="h-3 w-3" />
           </a>
           <span className="text-[#64748b]">
-            Solana DEX trades, pool reserves, token decimals &amp; 1s/1m OHLCV candles.
+            Solana DEX trades, cross-pool reserves, token decimals &amp; 1s/1m OHLCV candles.
           </span>
         </div>
 

@@ -1,8 +1,13 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, ExternalLink } from 'lucide-react';
-import type { AuditResponse, AuditedSwap, RiskFlag } from '@/lib/types';
+import { ChevronDown, ChevronRight, Download, ExternalLink, Layers } from 'lucide-react';
+import type {
+  AuditResponse,
+  AuditedSwap,
+  CrossPoolComparison,
+  RiskFlag,
+} from '@/lib/types';
 import {
   formatBps,
   formatPctFromBps,
@@ -85,6 +90,12 @@ function formatReserveLabel(reserveUsd: number | null): string {
 export function SwapAuditTable({ audit }: SwapAuditTableProps) {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [crossPoolState, setCrossPoolState] = useState<
+    Record<
+      string,
+      { loading: boolean; data?: CrossPoolComparison; error?: string }
+    >
+  >({});
 
   const filteredSwaps = useMemo<AuditedSwap[]>(() => {
     if (filter === 'all') return audit.swaps;
@@ -119,8 +130,51 @@ export function SwapAuditTable({ audit }: SwapAuditTableProps) {
     );
   };
 
-  const toggleRow = (id: string) => {
-    setExpandedId((prev) => (prev === id ? null : id));
+  const toggleRow = (swap: AuditedSwap) => {
+    const nextId = expandedId === swap.id ? null : swap.id;
+    setExpandedId(nextId);
+
+    if (nextId !== swap.id) return;
+    const lookupKey = `${swap.baseToken.address}:${swap.poolAddress}`;
+    if (crossPoolState[lookupKey]) return;
+
+    setCrossPoolState((prev) => ({
+      ...prev,
+      [lookupKey]: { loading: true },
+    }));
+
+    const qs = new URLSearchParams({
+      token: swap.baseToken.address,
+      currentPool: swap.poolAddress,
+    });
+    if (swap.poolReserveUsd !== null) {
+      qs.set('currentReserveUsd', String(swap.poolReserveUsd));
+    }
+
+    void fetch(`/api/pools?${qs.toString()}`)
+      .then(async (res) => {
+        const body = (await res.json()) as CrossPoolComparison | { error?: string };
+        if (!res.ok || !('pools' in body)) {
+          throw new Error(
+            'error' in body && body.error
+              ? body.error
+              : `Pool lookup failed (${res.status})`,
+          );
+        }
+        setCrossPoolState((prev) => ({
+          ...prev,
+          [lookupKey]: { loading: false, data: body },
+        }));
+      })
+      .catch((err: unknown) => {
+        setCrossPoolState((prev) => ({
+          ...prev,
+          [lookupKey]: {
+            loading: false,
+            error: err instanceof Error ? err.message : 'Pool lookup failed',
+          },
+        }));
+      });
   };
 
   return (
@@ -230,7 +284,7 @@ export function SwapAuditTable({ audit }: SwapAuditTableProps) {
                 return (
                   <React.Fragment key={swap.id}>
                     <tr
-                      onClick={() => toggleRow(swap.id)}
+                      onClick={() => toggleRow(swap)}
                       className={`cursor-pointer transition ${
                         isExpanded ? 'bg-[#141c27]' : 'hover:bg-[#131a23]/80'
                       }`}
@@ -460,6 +514,71 @@ export function SwapAuditTable({ audit }: SwapAuditTableProps) {
                               </p>
                             </div>
                           </div>
+
+                          {/* On-demand Cross-Pool Solana Liquidity Check */}
+                          {(() => {
+                            const lookupKey = `${swap.baseToken.address}:${swap.poolAddress}`;
+                            const entry = crossPoolState[lookupKey];
+                            return (
+                              <div className="mt-3 rounded-lg border border-[#1f2937] bg-[#0f141b] p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#64748b]">
+                                    <Layers className="h-3.5 w-3.5 text-sky-400" />
+                                    Cross-Pool Solana Liquidity ({swap.baseToken.symbol})
+                                  </div>
+                                  <span className="font-mono text-[10px] text-[#64748b]">
+                                    Current CoinGecko indexed pools
+                                  </span>
+                                </div>
+
+                                {entry?.loading && (
+                                  <p className="mt-1.5 text-[11px] text-[#94a3b8]">
+                                    Checking alternative Solana pools via CoinGecko API…
+                                  </p>
+                                )}
+
+                                {entry?.error && (
+                                  <p className="mt-1.5 text-[11px] text-amber-300">
+                                    {entry.error}
+                                  </p>
+                                )}
+
+                                {entry?.data && (
+                                  <div className="mt-1.5 space-y-2">
+                                    <p
+                                      className={`text-xs ${
+                                        entry.data.verdict === 'deeper_pool_available'
+                                          ? 'text-amber-300'
+                                          : 'text-[#cbd5e1]'
+                                      }`}
+                                    >
+                                      {entry.data.summary}
+                                    </p>
+                                    {entry.data.pools.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5 font-mono text-[10px] tabular-nums">
+                                        {entry.data.pools.slice(0, 4).map((p) => {
+                                          const isCurrent = p.address === swap.poolAddress;
+                                          return (
+                                            <span
+                                              key={p.address}
+                                              className={`rounded border px-2 py-1 ${
+                                                isCurrent
+                                                  ? 'border-sky-500/45 bg-sky-500/10 text-sky-200'
+                                                  : 'border-[#1f2937] bg-[#0b0f14] text-[#94a3b8]'
+                                              }`}
+                                            >
+                                              {p.dex} · {p.name} · Liq {formatUsd(p.reserveInUsd, true)} · 24h {formatUsd(p.volume24hUsd, true)}
+                                              {isCurrent ? ' (used)' : ''}
+                                            </span>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                       </tr>
                     )}

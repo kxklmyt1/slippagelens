@@ -1,4 +1,5 @@
 import type {
+  AlternativePoolInfo,
   OhlcvCandle,
   PoolMetadata,
   RawWalletTrade,
@@ -563,6 +564,47 @@ export async function runWithConcurrency<T>(
   );
   await Promise.all(workers);
   return results;
+}
+
+interface CgTokenTopPoolsResponse {
+  data: Array<{
+    id: string;
+    type: string;
+    attributes: {
+      address: string;
+      name: string;
+      reserve_in_usd: string | null;
+      volume_usd?: {
+        h24?: string | null;
+      };
+    };
+    relationships?: {
+      dex?: { data?: { id?: string } };
+    };
+  }>;
+}
+
+export async function fetchTokenTopPools(
+  tokenAddress: string,
+  tracker?: RequestTracker,
+): Promise<AlternativePoolInfo[]> {
+  const cacheKey = `token_pools:${tokenAddress}`;
+  const cached = serverCache.get<AlternativePoolInfo[]>(cacheKey);
+  if (cached) return cached;
+
+  const endpoint = `/onchain/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/pools?page=1&sort=h24_volume_usd_desc`;
+  const resp = await fetchCoinGeckoJson<CgTokenTopPoolsResponse>(endpoint, tracker);
+
+  const pools: AlternativePoolInfo[] = (resp.data ?? []).map((item) => ({
+    address: item.attributes.address,
+    name: item.attributes.name,
+    dex: item.relationships?.dex?.data?.id || 'unknown',
+    reserveInUsd: toFiniteNumber(item.attributes.reserve_in_usd),
+    volume24hUsd: toFiniteNumber(item.attributes.volume_usd?.h24),
+  }));
+
+  serverCache.set(cacheKey, pools, 300_000);
+  return pools;
 }
 
 export function mergeCandles(existing: OhlcvCandle[], incoming: OhlcvCandle[]): OhlcvCandle[] {

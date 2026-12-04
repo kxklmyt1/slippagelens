@@ -8,6 +8,8 @@ import { isSwapEligibleForStats } from '@/lib/execution-math';
 import { DEMO_WALLETS } from '@/lib/demo-wallets';
 import { formatShortAddress, formatUtcTimestamp } from '@/lib/format';
 import { SummaryCards } from './SummaryCards';
+import { ExecutionGradeBanner } from './ExecutionGradeBanner';
+import { OrderSplitEstimator } from './OrderSplitEstimator';
 import { SlippageCharts } from './SlippageCharts';
 import { SwapAuditTable } from './SwapAuditTable';
 import { Footer } from './Footer';
@@ -152,7 +154,7 @@ export function DashboardClient() {
             className="inline-flex items-center gap-1.5 rounded-md border border-[#8dc63f]/35 bg-[#8dc63f]/10 px-2.5 py-1 text-[11px] font-medium text-[#b5e46c] transition hover:border-[#8dc63f]/65"
           >
             <span className="h-1.5 w-1.5 rounded-full bg-[#8dc63f]" />
-            Data by CoinGecko API
+            Powered by CoinGecko API
             <ExternalLink className="h-3 w-3" />
           </a>
         </div>
@@ -264,6 +266,7 @@ export function DashboardClient() {
             </div>
           ) : (
             <>
+              <ExecutionGradeBanner grade={audit.summary.executionGrade} />
               <SummaryCards
                 summary={audit.summary}
                 queryWindow={audit.queryWindow}
@@ -272,6 +275,7 @@ export function DashboardClient() {
                 swaps={audit.swaps}
                 excludedCount={excludedFromCharts}
               />
+              <OrderSplitEstimator key={`split-${audit.wallet}`} swaps={audit.swaps} />
               <SwapAuditTable key={audit.wallet} audit={audit} />
             </>
           )}

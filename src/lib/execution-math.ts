@@ -1,9 +1,14 @@
 import type {
+  AlternativePoolInfo,
+  AmmSplitEstimate,
   AuditMethodology,
   AuditSummary,
   AuditedSwap,
   BenchmarkSource,
   BenchmarkTimeframe,
+  CrossPoolComparison,
+  ExecutionGrade,
+  ExecutionGradeLetter,
   OhlcvCandle,
   PoolMetadata,
   RawWalletTrade,
@@ -432,6 +437,223 @@ export function computeDeduplicatedTxVolumeUsd(legs: RawWalletTrade[]): number {
   return maxStepVolume;
 }
 
+/**
+ * Assigns a transparent A-F execution grade from per-leg VWAP and high-risk fill rates,
+ * paired with one data-derived diagnostic sentence.
+ */
+export function computeExecutionGrade(
+  swaps: AuditedSwap[],
+  metrics: {
+    nonDustEligibleCount: number;
+    highRiskFillCount: number;
+    severeSlippageCount: number;
+    volumeWeightedAvgSlippageBps: number | null;
+    totalAdverseSlippageCostUsd: number;
+    worstSwapCostUsd: number | null;
+  },
+): ExecutionGrade {
+  const {
+    nonDustEligibleCount,
+    highRiskFillCount,
+    severeSlippageCount,
+    volumeWeightedAvgSlippageBps,
+    totalAdverseSlippageCostUsd,
+    worstSwapCostUsd,
+  } = metrics;
+
+  if (nonDustEligibleCount === 0 || volumeWeightedAvgSlippageBps === null) {
+    return {
+      letter: 'N/A',
+      label: 'Insufficient Data',
+      insight: 'No eligible non-dust swaps with fresh benchmarks to grade.',
+      lowLiquidityLossSharePct: null,
+      multiHopLossSharePct: null,
+    };
+  }
+
+  const anchorBps = Math.max(0, volumeWeightedAvgSlippageBps);
+  const highRiskRatio = highRiskFillCount / nonDustEligibleCount;
+  const severeRatio = severeSlippageCount / nonDustEligibleCount;
+
+  let letter: ExecutionGradeLetter;
+  let label: string;
+  if (anchorBps <= 25 && highRiskRatio === 0) {
+    letter = 'A';
+    label = 'Tight Execution';
+  } else if (anchorBps <= 75 && highRiskRatio <= 0.1 && severeRatio === 0) {
+    letter = 'B';
+    label = 'Controlled Drag';
+  } else if (anchorBps <= 150 && highRiskRatio <= 0.25) {
+    letter = 'C';
+    label = 'Moderate Drag';
+  } else if (anchorBps <= 400 && highRiskRatio <= 0.5 && severeRatio < 0.25) {
+    letter = 'D';
+    label = 'Heavy Slippage';
+  } else {
+    letter = 'F';
+    label = 'Severe Execution Drag';
+  }
+
+  const eligibleAdverse = swaps.filter(
+    (s) => isSwapEligibleForStats(s) && (s.slippageCostUsd ?? 0) > 0,
+  );
+  const lowLiqLoss = eligibleAdverse
+    .filter((s) => s.riskFlags.includes('LOW_LIQUIDITY_POOL'))
+    .reduce((acc, s) => acc + (s.slippageCostUsd ?? 0), 0);
+  const multiHopLoss = eligibleAdverse
+    .filter((s) => s.riskFlags.includes('MULTI_HOP_LEG'))
+    .reduce((acc, s) => acc + (s.slippageCostUsd ?? 0), 0);
+
+  const lowLiquidityLossSharePct =
+    totalAdverseSlippageCostUsd > 0
+      ? (lowLiqLoss / totalAdverseSlippageCostUsd) * 100
+      : null;
+  const multiHopLossSharePct =
+    totalAdverseSlippageCostUsd > 0
+      ? (multiHopLoss / totalAdverseSlippageCostUsd) * 100
+      : null;
+
+  let insight: string;
+  if (letter === 'A') {
+    insight = `Tight fills across ${nonDustEligibleCount} non-dust swaps (${volumeWeightedAvgSlippageBps.toFixed(1)} bps per-leg VWAP, 0 fills above 200 bps).`;
+  } else if (lowLiquidityLossSharePct !== null && lowLiquidityLossSharePct >= 50) {
+    insight = `${highRiskFillCount} of ${nonDustEligibleCount} non-dust fills crossed 200 bps; low-liquidity pools (<$50K) drove ${Math.round(lowLiquidityLossSharePct)}% ($${lowLiqLoss.toFixed(2)}) of adverse slippage.`;
+  } else if (multiHopLossSharePct !== null && multiHopLossSharePct >= 50) {
+    insight = `${highRiskFillCount} of ${nonDustEligibleCount} non-dust fills crossed 200 bps; multi-hop legs accounted for ${Math.round(multiHopLossSharePct)}% ($${multiHopLoss.toFixed(2)}) of adverse slippage.`;
+  } else {
+    const worstText =
+      worstSwapCostUsd !== null ? `, worst single loss $${worstSwapCostUsd.toFixed(2)}` : '';
+    insight = `${highRiskFillCount} of ${nonDustEligibleCount} non-dust fills crossed 200 bps (${volumeWeightedAvgSlippageBps.toFixed(1)} bps per-leg VWAP${worstText}).`;
+  }
+
+  return {
+    letter,
+    label,
+    insight,
+    lowLiquidityLossSharePct,
+    multiHopLossSharePct,
+  };
+}
+
+/**
+ * Constant-product (x*y=k) AMM pre-trade order split estimator.
+ * Assumes one-sided depth = 0.5 * poolReserveUsd and arbitrage refill between clips.
+ */
+export function estimateAmmSplitPlan(
+  poolReserveUsd: number,
+  plannedOrderUsd: number,
+  targetMaxImpactBps: number,
+): AmmSplitEstimate | null {
+  if (
+    !Number.isFinite(poolReserveUsd) ||
+    !Number.isFinite(plannedOrderUsd) ||
+    !Number.isFinite(targetMaxImpactBps) ||
+    poolReserveUsd <= 0 ||
+    plannedOrderUsd <= 0 ||
+    targetMaxImpactBps <= 0 ||
+    targetMaxImpactBps >= 9500
+  ) {
+    return null;
+  }
+
+  const halfReserve = poolReserveUsd * 0.5;
+  const singleImpactRatio = plannedOrderUsd / (halfReserve + plannedOrderUsd);
+  const singleSwapImpactBps = singleImpactRatio * 10_000;
+  const singleSwapEstCostUsd = plannedOrderUsd * singleImpactRatio;
+
+  const targetRatio = targetMaxImpactBps / 10_000;
+  const maxClipUsd = halfReserve * (targetRatio / (1 - targetRatio));
+  const recommendedClips = Math.max(1, Math.ceil(plannedOrderUsd / maxClipUsd));
+  const clipSizeUsd = plannedOrderUsd / recommendedClips;
+  const perClipImpactBps = (clipSizeUsd / (halfReserve + clipSizeUsd)) * 10_000;
+  const estimatedSavedBps = Math.max(0, singleSwapImpactBps - perClipImpactBps);
+
+  return {
+    poolReserveUsd,
+    plannedOrderUsd,
+    targetMaxImpactBps,
+    singleSwapImpactBps,
+    singleSwapEstCostUsd,
+    maxClipUsd,
+    recommendedClips,
+    clipSizeUsd,
+    perClipImpactBps,
+    estimatedSavedBps,
+    tooThinWarning: recommendedClips > 20 || maxClipUsd < 25,
+  };
+}
+
+/**
+ * Compares the executed pool against current Solana pools indexed by CoinGecko for the same base token.
+ */
+export function compareCrossPoolLiquidity(
+  tokenAddress: string,
+  currentPoolAddress: string | null,
+  currentReserveUsd: number | null,
+  pools: AlternativePoolInfo[],
+): CrossPoolComparison {
+  const sorted = [...pools]
+    .filter((p) => Number.isFinite(p.reserveInUsd) && p.reserveInUsd >= 0)
+    .sort((a, b) => b.reserveInUsd - a.reserveInUsd);
+
+  const alternatives = currentPoolAddress
+    ? sorted.filter((p) => p.address !== currentPoolAddress)
+    : sorted;
+
+  const bestAlternative = alternatives[0] ?? null;
+  const matchedCurrent = currentPoolAddress
+    ? sorted.find((p) => p.address === currentPoolAddress)
+    : undefined;
+  const effectiveCurrentReserve = currentReserveUsd ?? matchedCurrent?.reserveInUsd ?? null;
+
+  if (!bestAlternative) {
+    return {
+      tokenAddress,
+      currentPoolAddress,
+      currentReserveUsd: effectiveCurrentReserve,
+      verdict: 'no_alternatives',
+      bestAlternative: null,
+      depthMultiple: null,
+      pools: sorted.slice(0, 5),
+      summary:
+        'Only one Solana pool is currently indexed for this token. Slippage reflects single-pool depth.',
+    };
+  }
+
+  const baseReserve = effectiveCurrentReserve ?? 0;
+  const depthMultiple = baseReserve > 0 ? bestAlternative.reserveInUsd / baseReserve : null;
+
+  if (
+    bestAlternative.reserveInUsd >= 1_000 &&
+    (baseReserve <= 0 || bestAlternative.reserveInUsd >= baseReserve * 1.25)
+  ) {
+    const multText =
+      depthMultiple !== null ? ` (${depthMultiple.toFixed(1)}x deeper)` : '';
+    return {
+      tokenAddress,
+      currentPoolAddress,
+      currentReserveUsd: effectiveCurrentReserve,
+      verdict: 'deeper_pool_available',
+      bestAlternative,
+      depthMultiple,
+      pools: sorted.slice(0, 5),
+      summary: `Deeper pool currently indexed on ${bestAlternative.dex}: ${bestAlternative.name} with $${bestAlternative.reserveInUsd.toLocaleString('en-US', { maximumFractionDigits: 0 })} reserve${multText}.`,
+    };
+  }
+
+  return {
+    tokenAddress,
+    currentPoolAddress,
+    currentReserveUsd: effectiveCurrentReserve,
+    verdict: 'already_deepest',
+    bestAlternative,
+    depthMultiple,
+    pools: sorted.slice(0, 5),
+    summary:
+      'Executed in the deepest currently indexed Solana pool for this token; reducing order size is the main way to cut impact.',
+  };
+}
+
 export function computeMedian(values: number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -765,6 +987,24 @@ export function auditWalletSwaps(
       }
     : null;
 
+  const highRiskFillCount = nonDustEligible.filter(
+    (s) =>
+      s.riskFlags.includes('HIGH_SLIPPAGE') ||
+      s.riskFlags.includes('SEVERE_SLIPPAGE'),
+  ).length;
+  const severeSlippageCount = nonDustEligible.filter((s) =>
+    s.riskFlags.includes('SEVERE_SLIPPAGE'),
+  ).length;
+
+  const executionGrade = computeExecutionGrade(swaps, {
+    nonDustEligibleCount: nonDustEligible.length,
+    highRiskFillCount,
+    severeSlippageCount,
+    volumeWeightedAvgSlippageBps,
+    totalAdverseSlippageCostUsd,
+    worstSwapCostUsd: worstSwap?.slippageCostUsd ?? null,
+  });
+
   const summary: AuditSummary = {
     totalSwapsAudited: swaps.length,
     uniqueTransactions: txGroups.size,
@@ -787,14 +1027,8 @@ export function auditWalletSwaps(
     totalKnownPoolFeeUsd,
     poolsWithFeeMetadata,
     worstSwap,
-    highRiskFillCount: nonDustEligible.filter(
-      (s) =>
-        s.riskFlags.includes('HIGH_SLIPPAGE') ||
-        s.riskFlags.includes('SEVERE_SLIPPAGE'),
-    ).length,
-    severeSlippageCount: nonDustEligible.filter((s) =>
-      s.riskFlags.includes('SEVERE_SLIPPAGE'),
-    ).length,
+    highRiskFillCount,
+    severeSlippageCount,
     lowLiquidityFillCount: swaps.filter((s) =>
       s.riskFlags.includes('LOW_LIQUIDITY_POOL'),
     ).length,
@@ -802,6 +1036,7 @@ export function auditWalletSwaps(
       .length,
     minuteLevelBenchmarkCount: swaps.filter((s) => s.benchmarkTimeframe === '1m')
       .length,
+    executionGrade,
   };
 
   return { swaps, summary };

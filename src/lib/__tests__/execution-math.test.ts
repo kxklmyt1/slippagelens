@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   auditWalletSwaps,
+  compareCrossPoolLiquidity,
   compareSwapsChronological,
   computeCounterfactualCostUsd,
   computeDeduplicatedTxVolumeUsd,
+  computeExecutionGrade,
   computeMedian,
   computeSlippageBps,
+  estimateAmmSplitPlan,
   hasFreshOneSecondPriorClose,
   isSwapEligibleForStats,
   resolveTradeOrientation,
@@ -440,5 +443,78 @@ describe('utility helpers', () => {
     expect(computeMedian([])).toBeNull();
     expect(computeMedian([10, 50, 20])).toBe(20);
     expect(computeMedian([10, 40, 20, 30])).toBe(25);
+  });
+});
+
+describe('execution grade, AMM split estimator, and cross-pool comparison', () => {
+  it('assigns Grade A for tight execution and Grade F for severe thin-pool drag', () => {
+    const tight = computeExecutionGrade([], {
+      nonDustEligibleCount: 25,
+      highRiskFillCount: 0,
+      severeSlippageCount: 0,
+      volumeWeightedAvgSlippageBps: 4.5,
+      totalAdverseSlippageCostUsd: 21.8,
+      worstSwapCostUsd: 3.28,
+    });
+    expect(tight.letter).toBe('A');
+    expect(tight.insight).toContain('0 fills above 200 bps');
+
+    const severe = computeExecutionGrade([], {
+      nonDustEligibleCount: 23,
+      highRiskFillCount: 17,
+      severeSlippageCount: 6,
+      volumeWeightedAvgSlippageBps: 524.5,
+      totalAdverseSlippageCostUsd: 530.96,
+      worstSwapCostUsd: 56.87,
+    });
+    expect(severe.letter).toBe('F');
+
+    const empty = computeExecutionGrade([], {
+      nonDustEligibleCount: 0,
+      highRiskFillCount: 0,
+      severeSlippageCount: 0,
+      volumeWeightedAvgSlippageBps: null,
+      totalAdverseSlippageCostUsd: 0,
+      worstSwapCostUsd: null,
+    });
+    expect(empty.letter).toBe('N/A');
+  });
+
+  it('estimates constant-product AMM price impact and recommended split count accurately', () => {
+    // Pool reserve $40,000 => halfReserve = $20,000; $2,000 order => 2000 / 22000 = 909.09 bps
+    const plan = estimateAmmSplitPlan(40_000, 2_000, 100);
+    expect(plan).not.toBeNull();
+    expect(plan!.singleSwapImpactBps).toBeCloseTo(909.09, 1);
+    // Max clip for 100 bps (1%) = 20000 * (0.01 / 0.99) = $202.02 => 10 clips
+    expect(plan!.maxClipUsd).toBeCloseTo(202.02, 1);
+    expect(plan!.recommendedClips).toBe(10);
+    expect(plan!.perClipImpactBps).toBeLessThanOrEqual(100);
+    expect(plan!.estimatedSavedBps).toBeGreaterThan(800);
+
+    // Deep pool ($20M) with $1,000 order needs 1 clip
+    const deep = estimateAmmSplitPlan(20_000_000, 1_000, 100);
+    expect(deep!.recommendedClips).toBe(1);
+    expect(estimateAmmSplitPlan(0, 1000, 100)).toBeNull();
+  });
+
+  it('identifies deeper alternative Solana pools vs already-deepest pools', () => {
+    const deeper = compareCrossPoolLiquidity(BASE_MINT, 'PoolShallow', 10_000, [
+      { address: 'PoolShallow', name: 'TOK / SOL', dex: 'raydium', reserveInUsd: 10_000, volume24hUsd: 5000 },
+      { address: 'PoolDeep', name: 'TOK / SOL', dex: 'orca', reserveInUsd: 80_000, volume24hUsd: 90000 },
+    ]);
+    expect(deeper.verdict).toBe('deeper_pool_available');
+    expect(deeper.depthMultiple).toBeCloseTo(8, 2);
+    expect(deeper.bestAlternative?.dex).toBe('orca');
+
+    const alreadyBest = compareCrossPoolLiquidity(BASE_MINT, 'PoolDeep', 37_000, [
+      { address: 'PoolDeep', name: 'BB84 / SOL', dex: 'raydium', reserveInUsd: 37_000, volume24hUsd: 58000 },
+      { address: 'PoolSmall', name: 'BB84 / SOL', dex: 'meteora', reserveInUsd: 325, volume24hUsd: 0 },
+    ]);
+    expect(alreadyBest.verdict).toBe('already_deepest');
+
+    const solo = compareCrossPoolLiquidity(BASE_MINT, 'PoolOnly', 6_400, [
+      { address: 'PoolOnly', name: 'QUANT / USDC', dex: 'pump-fun', reserveInUsd: 6_400, volume24hUsd: 62000 },
+    ]);
+    expect(solo.verdict).toBe('no_alternatives');
   });
 });
