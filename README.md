@@ -82,7 +82,7 @@ Endpoints called per audit (`network = solana`):
 5. **`GET /onchain/networks/solana/tokens/{address}/pools?page=1&sort=h24_volume_usd_desc`**
    Called on demand via `/api/pools` when a user expands a swap row, checking current Solana pool depth across DEXes (Raydium, Orca, Meteora, PumpSwap) to show whether a deeper pool is indexed for that base token.
 
-Quota and runtime protections (500 RPM Analyst tier + Vercel serverless):
+Quota and runtime protections (500 RPM Analyst tier + Netlify serverless):
 - Every upstream call has an 8s timeout and up to 2 jittered retries on `429`/`502`/`503`/`504`.
 - Singleflight deduplication merges concurrent requests for the same wallet.
 - API responses use `Cache-Control: no-store` so CDN edge caches never collide across query parameters, backed by a 120s server TTL cache (15s on partial warnings; 300s for pool/token metadata and historical candles).
