@@ -2,9 +2,9 @@
 
 Execution-quality audit tool for Solana DEX swaps, built for the CoinGecko x Superteam Long Tail Hackathon (Trading & Financial Markets track).
 
-Paste any Solana address, connect Phantom or Solflare, or click one of the three live demo wallets. SlippageLens fetches the wallet's recent DEX fills, lines each one up against pre-trade pool candles from CoinGecko, and breaks out slippage in bps and counterfactual USD. Every row expands to show the underlying candle timestamp and links straight to Solscan.
+Paste any Solana address, connect Phantom or Solflare, or click one of the three live demo wallets. SlippageLens fetches the wallet's recent DEX fills, grades execution quality (A–F), lines each fill up against pre-trade pool candles from CoinGecko, estimates constant-product AMM order splits for thin pools, and checks whether deeper Solana pools exist for the same token.
 
-Data by [CoinGecko API](https://www.coingecko.com/en/api).
+Market & Onchain Data Powered by [CoinGecko API](https://www.coingecko.com/en/api).
 
 ---
 
@@ -75,6 +75,8 @@ Endpoints called per audit (`network = solana`):
    Called only for token mints missing symbol or `decimals` after the `pools/multi` include pass.
 4. **`GET /onchain/networks/solana/pools/{pool_address}/ohlcv/{timeframe}`**
    Called with `aggregate=1`, `currency=token`, `token=base`, and `include_empty_intervals=true`. Nearby trades in the same pool are clustered into shared windows. Up to the 8 most recent clusters per pool query `timeframe=second` (`1s`); older overflow clusters and any swap lacking a fresh `1s` prior close (`<= 60s` lag) query `timeframe=minute` (`1m`).
+5. **`GET /onchain/networks/solana/tokens/{address}/pools?page=1&sort=h24_volume_usd_desc`**
+   Called on demand via `/api/pools` when a user expands a swap row, checking current Solana pool depth across DEXes (Raydium, Orca, Meteora, PumpSwap) to show whether a deeper pool is indexed for that base token.
 
 Quota and runtime protections (500 RPM Analyst tier + Vercel serverless):
 - Every upstream call has an 8s timeout and up to 2 jittered retries on `429`/`502`/`503`/`504`.
@@ -118,7 +120,10 @@ Slippage bps, counterfactual USD costs, and risk badges are calculated by Slippa
    - Summary cards report **Net Drag** (`net_cost_usd / eligible_deduped_volume_usd * 10,000`), **Median**, and **Per-Leg VWAP** so multi-hop audits reconcile cleanly.
 4. **Dust, outliers, and anomalies**
    Dust legs (`< $5 USD`, `DUST_TRADE`) stay visible in the table and are excluded from Median, High-Risk count, Worst Swap, and the slippage distribution histogram so the histogram `>200 bps` bars always equal the High-Risk card. Extreme fills (`|slippage| > 5,000 bps`, `OUTLIER_SLIPPAGE`), CoinGecko-flagged anomalies (`is_anomalous = true`, `ANOMALOUS_TRADE`), `STALE_BENCHMARK`, and `DECIMAL_MISMATCH` rows are likewise excluded from headline KPIs and charts.
-5. **Limits of pool-level data**
+5. **Execution grade and pre-trade order size check**
+   - **Execution Grade (A–F)**: Deterministic rubric computed from per-leg VWAP slippage and the share of non-dust fills above 200 bps (`A`: VWAP `<= 25 bps` and `0%` high-risk; `F`: VWAP `> 400 bps`, `> 50%` high-risk, or `>= 25%` severe). Paired with a single factual sentence attributing adverse loss to low-liquidity pools or multi-hop legs.
+   - **Pre-Trade Order Size Check**: Uses the constant-product AMM price-impact formula `deltaV / (0.5 * R + deltaV)` from the selected pool's current CoinGecko reserve `R` to estimate single-fill impact, max clip size for a target bps cap (`50 / 100 / 200 bps`), and clip count. This is a constant-product approximation assuming arbitrage refill between clips; concentrated-liquidity (CLMM) curves and live order flow will differ.
+6. **Limits of pool-level data**
    - **Fees**: AMM pool fees are baked into the fill ratio. When CoinGecko exposes `pool_fee_percentage`, we show it as an informational breakdown; when `null`, we leave it blank instead of guessing. Base Solana tx fees, priority fees, and Jito tips sit outside the pool swap ratio.
    - **Sub-second ordering**: Multiple swaps inside one ~400ms Solana slot can move the pool before the audited swap lands, so a `1s` prior close is a tight market-impact benchmark rather than a pre-instruction simulation.
    - **Pool liquidity**: `LOW_LIQUIDITY_POOL` fires only when current `reserve_in_usd` is between `$0` and `$50,000`. Migrated/empty pools (`$0`) and missing reserves (`null`) are labeled explicitly as `$0 (migrated/empty)` or `N/A`. Displayed reserves reflect current pool state, not liquidity at the historical block.

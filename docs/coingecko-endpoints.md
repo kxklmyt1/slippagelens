@@ -68,7 +68,16 @@ Verified live against the CoinGecko Pro API (Analyst plan) on `2026-12-04`:
 
 ---
 
-## 6. Rate-Limit & Serverless Budget (500 RPM Analyst)
+## 6. On-Demand Token Top Pools (Cross-Pool Liquidity)
+- **Endpoint**: `GET /onchain/networks/solana/tokens/{address}/pools?page=1&sort=h24_volume_usd_desc`
+- **Plan**: All / Analyst+
+- **Local Route**: `GET /api/pools?token=<baseMint>&currentPool=<poolAddr>&currentReserveUsd=<usd>`
+- **Usage**: Loaded lazily when a user expands a row in the swap table. Returns current Solana pools for the same base token (DEX, pair, `reserve_in_usd`, `volume_usd.h24`) to flag whether a deeper pool (`>= 1.25x` reserve) exists or whether slippage came from single-pool/deepest-pool thinness.
+- **Caching**: `300s` server TTL + `Cache-Control: public, s-maxage=120, stale-while-revalidate=240`, `45 req/min` per-IP guard.
+
+---
+
+## 7. Rate-Limit & Serverless Budget (500 RPM Analyst)
 - Typical fresh 25-swap audit: `4–19` CoinGecko requests total (`1` wallet trades, `1` pools/multi, `0–1` fallback tokens/multi, `2–16` clustered OHLCV calls at concurrency `4`).
 - Timeout: `8s` per upstream request; up to `2` jittered retries on `429`/`502`/`503`/`504`.
 - Cache & protection: `120s` audit TTL + `300s` pool/token/OHLCV TTL + singleflight coalescing + `30s` per-wallet refresh cooldown + `s-maxage=60` CDN caching + `30 req/min` per-IP guard.
